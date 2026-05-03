@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"log/slog"
 
@@ -24,16 +25,18 @@ type Config struct {
 	RSSFeedKey         string
 	HTTPPort           string
 	S3Config           rss.S3Config
+	ScheduleTime       string
 }
 
 const (
-	DefaultModel           = "gemini-2.0-flash"
-	DefaultNewsCount       = 5
-	MaxNewsCount           = 10
-	DefaultTrackingBaseURL = "http://localhost:8080"
-	DefaultDBPath          = "./articles.db"
-	DefaultRSSFeedKey      = "feed.xml"
-	DefaultHTTPPort        = ":8080"
+	DefaultModel            = "gemini-2.0-flash"
+	DefaultNewsCount        = 5
+	MaxNewsCount            = 10
+	DefaultTrackingBaseURL  = "http://localhost:8080"
+	DefaultDBPath           = "./articles.db"
+	DefaultRSSFeedKey       = "feed.xml"
+	DefaultHTTPPort         = ":8080"
+	DefaultScheduleTime    = "09:00"
 )
 
 func LoadConfig() (*Config, error) {
@@ -48,6 +51,7 @@ func LoadConfig() (*Config, error) {
 		DBPath:          DefaultDBPath,
 		RSSFeedKey:      DefaultRSSFeedKey,
 		HTTPPort:        DefaultHTTPPort,
+		ScheduleTime:    DefaultScheduleTime,
 	}
 
 	cfg.APIKey = os.Getenv("GEMINI_API_KEY")
@@ -116,5 +120,18 @@ func LoadConfig() (*Config, error) {
 		slog.Warn("S3 configuration incomplete, RSS will not be uploaded to S3")
 	}
 
+	if scheduleTime := os.Getenv("SCHEDULE_TIME"); scheduleTime != "" {
+		if err := validateTimeFormat(scheduleTime); err == nil {
+			cfg.ScheduleTime = scheduleTime
+		} else {
+			slog.Warn("Invalid SCHEDULE_TIME, using default", "value", scheduleTime)
+		}
+	}
+
 	return cfg, nil
+}
+
+func validateTimeFormat(timeStr string) error {
+	_, err := time.Parse("15:04", timeStr)
+	return err
 }

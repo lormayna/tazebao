@@ -27,32 +27,7 @@ func InitDB(dbPath string) error {
 	}
 
 	// Create articles and tracking tables
-	createTableSQL := `
-	CREATE TABLE IF NOT EXISTS articles (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		title TEXT NOT NULL,
-		excerpt TEXT NOT NULL,
-		source TEXT NOT NULL,
-		link TEXT NOT NULL UNIQUE,
-		date DATETIME NOT NULL,
-		tags TEXT NOT NULL CHECK(json_valid(tags)),
-		tracking_url TEXT UNIQUE,
-		tracking_token TEXT UNIQUE,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE TABLE IF NOT EXISTS tracking_clicks (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		article_id INTEGER NOT NULL,
-		tracking_token TEXT NOT NULL,
-		ip TEXT,
-		user_agent TEXT,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		FOREIGN KEY(article_id) REFERENCES articles(id)
-	);
-	`
-
-	_, err = db.Exec(createTableSQL)
+	_, err = db.Exec(CreateTablesSQL)
 	if err != nil {
 		slog.Error("Failed to create articles table", "error", err)
 		return err
@@ -78,13 +53,8 @@ func SaveArticle(article *models.Article, trackingBaseURL string) error {
 		return err
 	}
 
-	insertSQL := `
-	INSERT OR IGNORE INTO articles (title, excerpt, source, link, date, tags, tracking_url, tracking_token)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`
-
 	result, err := db.Exec(
-		insertSQL,
+		InsertArticleSQL,
 		article.Title,
 		article.Excerpt,
 		article.Source,
@@ -112,14 +82,7 @@ func SaveArticle(article *models.Article, trackingBaseURL string) error {
 
 // GetLastArticles retrieves the last N articles from the database
 func GetLastArticles(limit int) ([]models.Article, error) {
-	selectSQL := `
-	SELECT title, excerpt, source, link, date, tags, tracking_url
-	FROM articles
-	ORDER BY date DESC
-	LIMIT ?
-	`
-
-	rows, err := db.Query(selectSQL, limit)
+	rows, err := db.Query(SelectLastArticlesSQL, limit)
 	if err != nil {
 		slog.Error("Failed to query articles", "error", err)
 		return nil, err
@@ -201,7 +164,7 @@ func GenerateTrackingURL(baseURL string) (string, string) {
 // GetArticleLinkByTrackingToken returns the original article link for the tracking token
 func GetArticleLinkByTrackingToken(token string) (string, error) {
 	var link string
-	row := db.QueryRow(`SELECT link FROM articles WHERE tracking_token = ?`, token)
+	row := db.QueryRow(SelectArticleLinkByTokenSQL, token)
 	if err := row.Scan(&link); err != nil {
 		return "", err
 	}
@@ -211,13 +174,13 @@ func GetArticleLinkByTrackingToken(token string) (string, error) {
 // TrackClick stores a click event against a tracking token
 func TrackClick(trackingToken, ip, userAgent string) error {
 	var articleID int64
-	row := db.QueryRow(`SELECT id FROM articles WHERE tracking_token = ?`, trackingToken)
+	row := db.QueryRow(SelectArticleIDByTokenSQL, trackingToken)
 	if err := row.Scan(&articleID); err != nil {
 		return err
 	}
 
 	_, err := db.Exec(
-		`INSERT INTO tracking_clicks (article_id, tracking_token, ip, user_agent) VALUES (?, ?, ?, ?)`,
+		InsertTrackingClickSQL,
 		articleID,
 		trackingToken,
 		ip,

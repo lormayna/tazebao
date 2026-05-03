@@ -112,3 +112,68 @@ NEWS_COUNT=not-a-number
 		t.Fatalf("expected NewsCount=%d, got %d", config.DefaultNewsCount, cfg.NewsCount)
 	}
 }
+
+func TestLoadConfigScheduleTimeValid(t *testing.T) {
+	tmpDir := t.TempDir()
+	setupTestEnv(t, tmpDir)
+
+	env := `GEMINI_API_KEY=test-key
+RSS_FEED_TITLE=Test Feed
+RSS_FEED_LINK=https://example.com
+SCHEDULE_TIME=14:30
+`
+	if err := os.WriteFile(filepath.Join(tmpDir, ".env"), []byte(env), 0o600); err != nil {
+		t.Fatalf("failed to write .env: %v", err)
+	}
+
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if cfg.ScheduleTime != "14:30" {
+		t.Fatalf("expected ScheduleTime=14:30, got %q", cfg.ScheduleTime)
+	}
+}
+
+func TestLoadConfigScheduleTimeInvalidUsesDefault(t *testing.T) {
+	tmpDir := t.TempDir()
+	setupTestEnv(t, tmpDir)
+
+	env := `GEMINI_API_KEY=test-key
+RSS_FEED_TITLE=Test Feed
+RSS_FEED_LINK=https://example.com
+SCHEDULE_TIME=25:99
+`
+	if err := os.WriteFile(filepath.Join(tmpDir, ".env"), []byte(env), 0o600); err != nil {
+		t.Fatalf("failed to write .env: %v", err)
+	}
+
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if cfg.ScheduleTime != config.DefaultScheduleTime {
+		t.Fatalf("expected ScheduleTime=%s (default), got %q", config.DefaultScheduleTime, cfg.ScheduleTime)
+	}
+}
+
+func TestLoadConfigScheduleTimeEmptyUsesDefault(t *testing.T) {
+	tmpDir := t.TempDir()
+	setupTestEnv(t, tmpDir)
+
+	env := `GEMINI_API_KEY=test-key
+RSS_FEED_TITLE=Test Feed
+RSS_FEED_LINK=https://example.com
+`
+	if err := os.WriteFile(filepath.Join(tmpDir, ".env"), []byte(env), 0o600); err != nil {
+		t.Fatalf("failed to write .env: %v", err)
+	}
+
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if cfg.ScheduleTime != config.DefaultScheduleTime {
+		t.Fatalf("expected ScheduleTime=%s (default), got %q", config.DefaultScheduleTime, cfg.ScheduleTime)
+	}
+}

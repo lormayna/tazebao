@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-co-op/gocron"
 	"github.com/lormayna/tazebao/internal/config"
 	"github.com/lormayna/tazebao/internal/db"
 	"github.com/lormayna/tazebao/internal/handlers"
@@ -62,69 +63,93 @@ func run() error {
 		return fmt.Errorf("create Gemini API client: %w", err)
 	}
 
-	config := &genai.GenerateContentConfig{
-		ResponseMIMEType: "application/json",
-		ResponseSchema: &genai.Schema{
-			Type:       genai.TypeObject,
-			Properties: models.ArticleSchema,
-		},
-	}
-
-	res, err := client.Models.GenerateContent(
-		ctx, model,
-		genai.Text(prompt.GenerateContentPrompt(newsCount)),
-		config,
-	)
-	if err != nil {
-		return fmt.Errorf("generate content: %w", err)
-	}
-
-	// Validate response
-	text := res.Text()
-	if text == "" {
-		return fmt.Errorf("empty response from Gemini API")
-	}
-	if !strings.HasPrefix(strings.TrimSpace(text), "[") {
-		return fmt.Errorf("invalid JSON response from Gemini, expected array starting with '['")
-	}
-
-	var articles []models.Article
-	if err := json.Unmarshal([]byte(text), &articles); err != nil {
-		return fmt.Errorf("parse Gemini JSON reply: %w", err)
-	}
-
-	slog.Info("Articles received", "count", len(articles))
-
-	// Save articles to database with tracking URL
-	for i, article := range articles {
-		if err := db.SaveArticle(&article, trackingBaseURL); err != nil {
-			return fmt.Errorf("save article index %d: %w", i, err)
-		}
-	}
-
-	articles, err = db.GetLastArticles(newsCount)
-	if err != nil {
-		return fmt.Errorf("retrieve articles: %w", err)
-	}
-
-	// Generate RSS feed
-	rssFeedTitle := appConfig.RSSFeedTitle
-	rssFeedLink := appConfig.RSSFeedLink
-	rssFeedDescription := appConfig.RSSFeedDescription
-
-	feedContent, err := rss.PublishRSSFeed(articles, rssFeedTitle, rssFeedLink, rssFeedDescription)
-	if err != nil {
-		return fmt.Errorf("publish RSS feed: %w", err)
-	}
-
-	slog.Info("RSS feed generated", "articles", len(articles))
-
-	if s3cfg.Endpoint != "" && s3cfg.AccessKeyID != "" && s3cfg.SecretAccessKey != "" && s3cfg.Bucket != "" {
+	generateContentAndUpdateRSS := func() {
+		slog.Info("Starting scheduled content generation")
 		ctx := context.Background()
-		if err := rss.SaveRSSToS3(ctx, s3cfg, feedContent, appConfig.RSSFeedKey); err != nil {
-			return fmt.Errorf("upload RSS to S3: %w", err)
+		config := &genai.GenerateContentConfig{
+			ResponseMIMEType: "application/json",
+			ResponseSchema: &genai.Schema{
+				Type:       genai.TypeObject,
+				Properties: models.ArticleSchema,
+			},
+		}
+
+		res, err := client.Models.GenerateContent(
+			ctx, model,
+			genai.Text(prompt.GenerateContentPrompt(newsCount)),
+			config,
+		)
+		if err != nil {
+			slog.Error("Failed to generate content", "error", err)
+			return
+		}
+
+		// Validate response
+		text := res.Text()
+		if text == "" {
+			slog.Error("Empty response from Gemini API")
+			return
+		}
+		if !strings.HasPrefix(strings.TrimSpace(text), "[") {
+			slog.Error("Invalid JSON response from Gemini, expected array starting with '['")
+			return
+		}
+
+		var articles []models.Article
+		if err := json.Unmarshal([]byte(text), &articles); err != nil {
+			slog.Error("Failed to parse Gemini JSON reply", "error", err)
+			return
+		}
+
+		slog.Info("Articles received", "count", len(articles))
+
+		// Save articles to database with tracking URL
+		for i, article := range articles {
+			if err := db.SaveArticle(&article, trackingBaseURL); err != nil {
+				slog.Error("Failed to save article", "index", i, "error", err)
+				continue
+			}
+		}
+
+		// Update RSS feed
+		articles, err = db.GetLastArticles(newsCount)
+		if err != nil {
+			slog.Error("Failed to retrieve articles for RSS", "error", err)
+			return
+		}
+
+		// Generate RSS feed
+		rssFeedTitle := appConfig.RSSFeedTitle
+		rssFeedLink := appConfig.RSSFeedLink
+		rssFeedDescription := appConfig.RSSFeedDescription
+
+		feedContent, err := rss.PublishRSSFeed(articles, rssFeedTitle, rssFeedLink, rssFeedDescription)
+		if err != nil {
+			slog.Error("Failed to publish RSS feed", "error", err)
+			return
+		}
+
+		slog.Info("RSS feed generated", "articles", len(articles))
+
+		if s3cfg.Endpoint != "" && s3cfg.AccessKeyID != "" && s3cfg.SecretAccessKey != "" && s3cfg.Bucket != "" {
+			ctx := context.Background()
+			if err := rss.SaveRSSToS3(ctx, s3cfg, feedContent, appConfig.RSSFeedKey); err != nil {
+				slog.Error("Failed to upload RSS to S3", "error", err)
+				return
+			}
 		}
 	}
+
+	// Schedule the task
+	s := gocron.NewScheduler(time.UTC)
+	s.Every(1).Day().At(appConfig.ScheduleTime).Do(generateContentAndUpdateRSS)
+	slog.Info("Scheduled content generation", "daily_time", appConfig.ScheduleTime)
+
+	// Run once immediately
+	generateContentAndUpdateRSS()
+
+	// Start the scheduler
+	s.StartAsync()
 
 	httpPort := appConfig.HTTPPort
 
@@ -156,6 +181,7 @@ func run() error {
 	select {
 	case sig := <-quit:
 		slog.Info("Shutting down server", "signal", sig.String())
+		s.Stop()
 	case err := <-serverErr:
 		if err != nil {
 			return fmt.Errorf("server failed: %w", err)
