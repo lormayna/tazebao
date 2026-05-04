@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -32,10 +33,28 @@ func main() {
 }
 
 func run() error {
+	var promptFile string
+	flag.StringVar(&promptFile, "prompt", "", "Path to a custom prompt template file (required)")
+	flag.StringVar(&promptFile, "p", "", "Path to a custom prompt template file (shorthand, required)")
+	flag.Parse()
+
+	if promptFile == "" {
+		slog.Error("Prompt file is required (use --prompt or -p)")
+		os.Exit(1)
+	}
+
 	appConfig, err := config.LoadConfig()
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		slog.Error("Error while parsing env file", "err", err.Error())
+		os.Exit(1)
 	}
+
+	promptContent, err := prompt.GenerateMarkdown(promptFile, appConfig.NewsCount)
+	if err != nil {
+		slog.Error("Error while generating prompt", "err", err.Error())
+		os.Exit(1)
+	}
+	slog.Debug("Generated prompt content", "content", promptContent)
 
 	model := appConfig.Model
 	apiKey := appConfig.APIKey
@@ -76,7 +95,7 @@ func run() error {
 
 		res, err := client.Models.GenerateContent(
 			ctx, model,
-			genai.Text(prompt.GenerateContentPrompt(newsCount)),
+			genai.Text(promptContent),
 			config,
 		)
 		if err != nil {
@@ -169,7 +188,8 @@ func run() error {
 
 	serverErr := make(chan error, 1)
 	go func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		err := server.ListenAndServe()
+		if err != nil && err != http.ErrServerClosed {
 			serverErr <- err
 		}
 		close(serverErr)

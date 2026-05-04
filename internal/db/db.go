@@ -144,6 +144,32 @@ func GetLastArticles(limit int) ([]models.Article, error) {
 	return articles, nil
 }
 
+func GetLastURLs(limit int) ([]string, error) {
+	rows, err := db.Query(SelectLastURLsSQL, limit)
+	if err != nil {
+		slog.Error("Failed to query article URLs", "error", err)
+		return nil, err
+	}
+	defer rows.Close()
+
+	var urls []string
+
+	for rows.Next() {
+		var url string
+		err := rows.Scan(&url)
+		if err != nil {
+			slog.Error("Failed to scan article URL", "error", err)
+			return nil, err
+		}
+		urls = append(urls, url)
+	}
+	if err = rows.Err(); err != nil {
+		slog.Error("Error iterating article URLs", "error", err)
+		return nil, err
+	}
+	return urls, nil
+}
+
 // GenerateTrackingURL returns a tracking URL and token for the article
 func GenerateTrackingURL(baseURL string) (string, string) {
 	if baseURL == "" {

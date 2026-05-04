@@ -56,4 +56,9 @@ const (
 	InsertTrackingClickSQL = `
 	INSERT INTO tracking_clicks (article_id, tracking_token, ip, user_agent) VALUES (?, ?, ?, ?)
 	`
+
+	// SelectLastURLsSQL retrieves the last N URLs
+	SelectLastURLsSQL = `
+	SELECT link FROM articles ORDER BY date DESC LIMIT ?
+	`
 )

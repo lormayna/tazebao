@@ -1,27 +1,51 @@
 package prompt
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"strings"
+	"text/template"
 
-func GenerateContentPrompt(newsCount int) string {
-	return fmt.Sprintf(`
-Write a list of %d news about cybersecurity in the last 24 hours. If possible, include the source of the news and a link to the original article.
-focus more on technical news, such as new vulnerabilities, exploits, new tools or security research findings.
-The output should be in JSON format, with the following structure:
-[
-  {
-	"title": "Title of the news",
-	"excerpt": "Short summary of the news",
-	"source": "Source of the news",
-	"link": "Link to the original article",
-	"date": "Date of the news",
-	"tags": ["tag1", "tag2", "tag3"]
-  }
-]
-Choose the most relevant and recent news, and avoid including news that are not directly related to cybersecurity.
-For the tags, please use an arbitrary number of tags that are relevant to the news, such as "vulnerability", "exploit", "research", "ransomware", etc.
-Date must be in the format RFC3339.
+	"github.com/lormayna/tazebao/internal/config"
+	"github.com/lormayna/tazebao/internal/db"
+)
 
-If it's possible, check popular posts in news.ycombinator.com, Lobste.rs Reddit, Twitter/X, Bluesky, Mastodon to find the most relevant news.
-My favourite topics are k8s security, cloud security, network security.
-`, newsCount)
+const defaultPromptTemplateFile = "promptTemplate.md"
+
+func GenerateMarkdown(userPromptFile string, totalItems int) (string, error) {
+	// 1. Read the template file
+	content, err := os.ReadFile(defaultPromptTemplateFile)
+	if err != nil {
+		return "", fmt.Errorf("could not read file: %w", err)
+	}
+
+	// 2. Parse the template
+	tmpl, err := template.New("markdown").Parse(string(content))
+	if err != nil {
+		return "", fmt.Errorf("could not parse template: %w", err)
+	}
+	userContent, err := os.ReadFile(userPromptFile)
+	if err != nil {
+		return "", fmt.Errorf("could not read user prompt file: %w", err)
+	}
+	userPrompt := strings.TrimSpace(string(userContent))
+	lastLinkscount := config.MaxNewsCount * 2 // Get the links of the last 2 newsletters to avoid duplicates
+	lastLinks, err := db.GetLastURLs(lastLinkscount)
+	if err != nil {
+		return "", fmt.Errorf("could not get last URLs: %w", err)
+	}
+	// 3. Prepare data (matching the keys in your template)
+	data := map[string]interface{}{
+		"UserPrompt": userPrompt,
+		"TotalItems": totalItems,
+		"LastLinks":  lastLinks,
+	}
+
+	// 4. Execute template into a strings.Builder
+	var out strings.Builder
+	err = tmpl.Execute(&out, data)
+	if err != nil {
+		return "", fmt.Errorf("could not execute template: %w", err)
+	}
+	return out.String(), nil
 }
